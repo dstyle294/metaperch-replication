@@ -1,0 +1,1462 @@
+                                           M ETA P ERCH: Learning from Metadata for Bioacoustics Foundation Models
+
+
+                                                                          Mustafa Chasmai 1 † Vincent Dumoulin 2 Jenny Hamer 2
+
+
+                                                                    Abstract                                              Training                                Evaluation
+                                                                                                                                 FSD      Tiers
+                                                                                                                                                            BirdSet   BEANS   WABAD
+                                                Bioacoustic foundation models rely on large-                                     50K    timmen
+
+                                                scale citizen science platforms like Xeno-Canto
+                                                                                                                                            Species Shift
+                                                for geographically and ecologically diverse data.                                                                        Novel Species
+                                                Recent work has shown that supervision alone                                               Ac
+                                                                                                                                             ou
+                                                                                                                                                  stic
+                                                can produce SotA species detection models when                             Metadata                      Sh
+                                                                                                                                                            ift
+                                                trained on this large-scale data—however, there
+                                                                                                                                                                         Soundscapes
+                                                remains unutilized potential in the form of
+                                                recording metadata readily available within these             Figure 1. Problem setup. Bioacoustics training and evalua-
+                                                community-driven data hubs. In this work, we                  tion settings differ significantly. This figure illustrates substantial
+
+
+
+
+arXiv:2607.14072v1 [cs.LG] 15 Jul 2026
+                                                explore the use of metadata—such as location                  acoustic (focal → soundscape) and species (observed → novel)
+                                                                                                              domain shifts in our setup. In this work, we explore the use of
+                                                and time—as auxiliary supervision signals, al-                metadata as auxiliary supervision to learn robust, generalizable
+                                                lowing the model to leverage species-metadata                 features and help bridge the domain gap.
+                                                correlations in its learned representation. Auxil-
+                                                iary metadata losses provide additional informa-
+                                                tion beyond vocalizations alone that can encour-
+                                                age a richer, more robust representation that gen-            marks (Rauch et al., 2025b; Hagiwara et al., 2023; Chasmai
+                                                eralizes better to species distribution and acous-            et al., 2024), giving rise to bioacoustic foundation mod-
+                                                tic domain shifts—important challenges for de-                els (Schwinger et al., 2025; van Merriënboer et al., 2025).
+                                                ployment in real-world passive acoustic moni-                 Model development in this field is supported by large-
+                                                toring (PAM) settings. We introduce M ETA -                   scale global platforms such as Xeno-Canto (Xeno Canto)
+                                                P ERCH, a new foundation model that achieves                  and iNaturalist (iNaturalist). By allowing citizen scien-
+                                                strong species identification performance across              tists to upload and annotate recordings from everyday de-
+                                                multiple challenging domains and present an ex-               vices like mobile phones, these platforms have facilitated
+                                                tensive empirical study of the effects of 9 diverse           the collection of sounds of diverse taxa from around the
+                                                metadata sources on 17 bioacoustic datasets.                  world. Citizen science recordings tend to be curated, focal
+                                                                                                              recordings, often clustered around human population cen-
+                                                                                                              ters, and often featuring popular species. In contrast, bio-
+                                         1. Introduction                                                      diversity monitoring applications tend to use soundscapes
+                                                                                                              that are collected from continuous, passive acoustic mon-
+                                         Bioacoustics is an interdisciplinary field that aims to under-
+                                                                                                              itoring (PAM) devices and have much more background
+                                         stand the natural world through sound. Advanced machine
+                                                                                                              noise and species overlap. Such efforts also typically target
+                                         learning (ML) techniques have been increasingly used in
+                                                                                                              ecologically important or endangered zones such as trop-
+                                         bioacoustics (Stowell, 2022), particularly for species iden-
+                                                                                                              ical rainforests or wetlands and give considerable impor-
+                                         tification. ML and AI models help scale biodiversity
+                                                                                                              tance to rare species. This disparity between the training
+                                         monitoring by automating species identification and sav-
+                                                                                                              data and deployment targets means that bioacoustics mod-
+                                         ing significant manual effort. Fine-grained differences in
+                                                                                                              els must be robust to challenging domain shifts: acoustic,
+                                         species sounds, limited data, and long-tailed distributions
+                                                                                                              species presence/distribution, and geographic (Figure 1).
+                                         present unique challenges for AI research. Recent progress
+                                         has been catalyzed by new datasets and evaluation bench-             Despite the drawbacks, the sheer volume of annotated data
+                                            1
+                                                                                                              provided by these platforms is an essential component of
+                                             University of Massachusetts Amherst. † Work done as a stu-       recent bioacoustic foundation models. Furthermore, citi-
+                                         dent researcher at Google DeepMind. 2 Google DeepMind. Cor-
+                                         respondence to: Jenny Hamer <hamer@google.com>.                      zen science websites include a wealth of auxiliary informa-
+                                                                                                              tion such as recording location, date, and quality; individ-
+                                         Preprint. July 16, 2026.                                             ual call type, sex, and life stage; free-form notes left by the
+
+                                                                                                          1
+                           M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+recordist as well as certain background species and record-            sumption here is the availability of metadata at test-time.
+ing device characteristics. Global taxonomic patterns in               In contrast, our work uses metadata solely during training,
+these metadata sources could be utilized to learn useful               making it easier to handle missing metadata and facilitating
+correlations that help bridge the domain gaps. While re-               broader downstream applicability.
+cent work has demonstrated the utility of supervised learn-
+                                                                       Training with metadata. The use of metadata as auxiliary
+ing (van Merriënboer et al., 2025), it often uses species an-
+                                                                       targets is largely underexplored in bioacoustics. Gebhard
+notations as the only source of supervision. In this work,
+                                                                       et al. (2024) used sound descriptions, functional traits (To-
+we employ a multi-task learning approach, jointly train-
+                                                                       bias et al., 2022) and life-history (Storchová & Hořák,
+ing our model with the different metadata prediction tasks
+                                                                       2018) as metadata for zero-shot species ID. While these
+alongside the primary species identification task, and quan-
+                                                                       per-species metadata sources give additional context about
+tify the effects of learning from metadata in this setting.
+                                                                       the species itself, our work explores per-recording metadata
+Multi-task learning with metadata presents several key                 that often provide complementary information. NatureLM-
+challenges. First, complete coverage of all metadata is                audio (Robinson et al., 2024a) and AnimalSpeak (Robin-
+often not practical and models must appropriately handle               son et al., 2024b) use various recording metadata to con-
+missing metadata. Second, popular data augmentations                   struct templated text captions that are used to train audio-
+such as mixup (Zhang et al., 2018) require care when mix-              language models. In contrast, our work explores each
+ing recordings with varying metadata availabilities. Third,            metadata source with a dedicated prediction task, disen-
+as we include more metadata, the number of training losses             tangling their effect and enabling more detailed analyses.
+increases and the multi-objective optimization problem be-             Chasmai et al. (2026) and Robinson et al. (2024a) also ex-
+comes more complex. Lastly, some metadata sources may                  plore the prediction of metadata such as location and vocal-
+encourage spurious correlations not grounded in ecologi-               ization call type as primary tasks for bioacoustic applica-
+cal interpretation, potentially worsening the domain gap.              tions beyond species identification. In this work, we focus
+In this work, we tackle these challenges to build metadata-            solely on species identification, comparing its performance
+aware species identification models.                                   with and without metadata.
+We summarize our main contributions below:                             Species-only learning. A large fraction of bioacoustics is
+                                                                       devoted to species identification, and methods tend to rely
+ 1. We propose M ETA P ERCH1 , a new bioacoustic founda-
+                                                                       on species labels as the only source of supervision. Prior
+    tion model that uses metadata as auxiliary targets.
+                                                                       work has focused on birds (Kahl et al., 2021; Ghani et al.,
+ 2. We demonstrate that learning with metadata improves
+                                                                       2023; Tolkova et al., 2021; Cohen et al., 2020; Rauch et al.,
+    species identification with extensive experiments across
+                                                                       2025a; Moummad et al., 2024; Michaud et al., 2023) and
+    a wide range of datasets and tasks covering diverse taxa
+                                                                       broader terrestrial (Chasmai et al., 2024; Miron et al., 2025;
+    and geographical regions.
+                                                                       Robinson et al., 2024a; Cauzinille et al., 2024; Nolasco
+ 3. We present a comprehensive empirical study of the dis-
+                                                                       et al., 2025; Sarkar & Doss, 2025; Wierucka et al., 2025;
+    entangled importance of different metadata modalities
+                                                                       Kath et al., 2024; Liu et al., 2026) and marine (Williams
+    and the effects of various loss formulations and other
+                                                                       et al., 2025; Irfan et al., 2021; Burns et al., 2025) taxonomic
+    design choices in our training paradigm.
+                                                                       groups, leading to foundation models for bioacoustics. Re-
+                                                                       cent work has shown the promise of increasing supervi-
+2. Related work                                                        sion and including general sound sources (van Merriënboer
+                                                                       et al., 2025; Miron et al., 2025). We build on this progress
+Conditioning on metadata. At test-time, metadata can
+                                                                       and address the question of whether metadata can be useful
+provide additional context for species identification. Apps
+                                                                       sources to provide even more supervised signal and facili-
+such as Merlin Sound ID use location to help disambiguate
+                                                                       tate better transfer under challenging domain shifts.
+between acoustically similar species. Chasmai et al. (2024)
+use species range estimation models (Cole et al., 2023) to             General multitask and multimodal learning. Training
+construct geographic priors (Mac Aodha et al., 2019) and               with multiple tasks can be challenging because of differ-
+constrain the set of possible species at each location. Kahl           ing loss and optimization semantics. Prior work has ex-
+et al. (2021) use location and week-of-year to train their             plored dynamic loss weighting (Groenendijk et al., 2021;
+own species range model for similar test-time species fil-             Kendall et al., 2018), gradient manipulations (Wang &
+tering. Jeantet & Dufourq (2023) also explore the ben-                 Tsvetkov, 2021; Yu et al., 2020), and multi-objective op-
+efits of location and time as inputs or priors. Robinson               timization (Sener & Koltun, 2018) techniques. Strategies
+et al. (2024a) explore the inclusion of location and recordist         for handling missing modalities (Wu et al., 2024) are useful
+notes as free form text for zero-shot captioning. A key as-            references when handling missing metadata. In this work,
+   1
+                                                                       we address these challenges in the context of bioacous-
+       Model released at github:google-research/perch/metaperch.
+
+
+                                                                   2
+                          M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+                                           Dataset Geographical Distributions
+                            Training                                                                 Evaluation
+                                                                                                                               BirdSet
+                                                                                                                               BEANS
+                                                                                                                               WABAD
+
+
+
+
+      Figure 2. Dataset statistics. Geographical distribution of the training (log scale) and evaluation (rough locations) datasets.
+
+
+tics and present training recipes for metadata-aware species            Table 1. Dataset statistics. Summary of the number of classes
+                                                                        and total size (in hours) for the training datasets.
+identification.
+Metadata outside bioacoustics. The use of metadata, par-                    Dataset                   Type       Classes       Hours
+ticularly location, has received significant interest in other              Xeno-Canto               species      12,308      13,555
+fields as well. Soundscape mapping (Khanal et al., 2024)                    iNaturalist              species       8,382       3,077
+aims to understand the acoustic signatures of different ge-                 Tierstimmenarchiv        species       2,375       1,462
+ographic locations. Remote sensing approaches also often                    FSD50K                   general         198          80
+rely on reconstruction of environmental metadata such as
+altitude and temperature to learn robust geospatial embed-                  Total                                 14,795      18,174
+dings (Brown et al., 2025; Klemmer et al., 2025). Simi-
+lar to bioacoustics, conditioning on location to form geo-
+graphic priors has been explored in visual species identifi-            M ETA P ERCH in more detail. We focus on the specific
+cation (Mac Aodha et al., 2019). Directly predicting meta-              design choices behind M ETA P ERCH in this section and
+data such as location has also received recent attention with           present a large-scale study of these considerations and ab-
+images (Vivanco Cepeda et al., 2023; Haas et al., 2024)                 lations in Section 4.4 and the Appendix.
+as well as audio (Chasmai et al., 2026). While the use of
+metadata has seen some success in these fields, it remains              3.1. Training datasets
+under-explored in bioacoustics, and whether the successes
+transfer to this challenging domain is an open question that            Following van Merriënboer et al. (2025), we train BioBase-
+we aim to address in this work.                                         line and M ETA P ERCH on four labeled audio datasets, using
+                                                                        the same class mappings and spectrogram configurations:
+                                                                        Xeno-Canto (Vellinga & Planqué, 2005), iNaturalist (iNat-
+3. Methodology                                                          uralist contributors, 2025), the Tierstimmenarchiv (From-
+                                                                        molt, 1996) and FSD50K (Fonseca et al., 2022). The first
+Our primary goal with this work is to investigate the im-
+                                                                        three predominantly feature animal vocalizations while the
+pact of a wide range of metadata sources on model per-
+                                                                        last contains a variety of anthropogenic and environmental
+formance when used to construct auxiliary supervision tar-
+                                                                        sounds. In total, this collection of datasets constitutes over
+gets. We borrow elements of the base architecture de-
+                                                                        18,000 hours of audio from 1.55M recordings, with 1.62M
+sign from the current SotA bioacoustics foundation model,
+                                                                        annotations across 14,597 animal species and 198 general
+Perch 2.0 (van Merriënboer et al., 2025), and modify key
+                                                                        sound event classes. Refer to Table 1 for summary datasets
+elements to enable faster iteration and better visibility of
+                                                                        statistics and Figure 2 for geographical distributions of the
+metadata influence, to establish a strong baseline for com-
+                                                                        training and evaluation datasets. Additional details are in-
+parison which we refer to as BioBaseline. We build upon
+                                                                        cluded Section A.1.
+this baseline architecture and introduce auxiliary metadata
+prediction tasks. After careful model selection among
+models co-trained with metadata supervision signals, we                 3.2. BioBaseline
+compare the best-performing model, called M ETA P ERCH,                 In terms of architecture and training, we broadly follow van
+against BioBaseline and other recent bioacoustics founda-               Merriënboer et al. (2025) for BioBaseline. We use random
+tion models on a wide range of evaluation tasks.                        window sampling with 5s windows and mixup augmenta-
+The following subsections describe BioBaseline and                      tion (Zhang et al., 2018; van Merriënboer et al., 2025). The
+                                                                        2D spectrogram of this mixed window is treated as a single-
+
+                                                                    3
+                        M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+channel image and embedded using EfficientNet-B3 (Tan               ground species, and attending to these could further fa-
+& Le, 2019), a lightweight vision model with ∼12M pa-               cilitate better transfer to soundscapes. For an overview of
+rameters. Activations of the penultimate layer, before pool-        the methodology, please refer to Figure 3. The other meta-
+ing, are extracted as the spatial embeddings. The model             data sources considered, but not used after model selection,
+includes a prototype learning classifier (Chen et al., 2019;        such as recording characteristics (quality, sampling rate),
+Heinrich et al., 2025) with these spatial embeddings and            and species individual attributes (vocalization call type, in-
+a linear classifier with spatially-aggregated embeddings to         dividual life stage) are also included in Figures 3 and 4, and
+predict the class. Both heads are trained with a cross-             detailed in Section A.4. Our model, and the general multi-
+entropy loss, but the embedding model receives gradients            task learning paradigm is formalized in Section A.10.
+back-propagated from the linear head only.
+                                                                    3.3.1. L EARNING FROM METADATA
+Two components we do not include which differenti-
+ate BioBaseline and M ETA P ERCH from Perch 2.0 are                 Multi-loss training. Appropriate loss balancing is im-
+source prediction and self-distillation. Source prediction—         portant for effective optimization in multi-task learning.
+predicting which recording a window was sampled from—               We frame most metadata prediction tasks as classification
+requires the embeddings of each window to encode infor-             problems and use the (softmax) cross-entropy loss—we
+mation to identify the original audio recording. We posit           find empirically that this provides useful training signal,
+that this task may involve implicitly learning information          and also yields similar loss landscapes and orders of magni-
+that is encoded in various metadata sources, which can ob-          tude across the tasks. For simplicity, we use a constant loss
+fuscate the influences of different metadata on the result-         weighting strategy and include the weight of each metadata
+ing model. Additionally, the output head is the dimension           loss as a hyperparameter.
+of the number of recordings, which substantially increases
+                                                                    Missing metadata. While metadata such as location are
+the number of model parameters given our training corpus.
+                                                                    available for most recordings, others such as background
+Self-distillation involves a two-stage training regime—first
+                                                                    species or recording notes are missing for significant frac-
+training a “noisy student” model, then using that to learn
+                                                                    tions of recordings, some for entire datasets (Figure 4). To
+a fine-tuned model—where hyperparameter tuning is re-
+                                                                    fully utilize the metadata that is available, it becomes im-
+quired at each training stage. This process is computation-
+                                                                    portant to appropriately handle cases of missing metadata.
+ally expensive and reduces scalability.
+                                                                    Following prior work in multimodal learning with missing
+                                                                    modalitites (Wu et al., 2024), we assign placeholder values
+3.3. M ETA P ERCH
+                                                                    for recordings that are missing a particular metadata and
+What differentiates M ETA P ERCH from other biacoustics             then zero-out their loss contributions.
+foundation models is the addition of auxiliary losses during        Mixup with metadata. Metadata requires more care than
+training. In conjunction with species detection, the model          species labels when mixup is involved. When mixing two
+receives supervised signals by predicting corresponding             recordings with distinct species, it is reasonable to define
+metadata values from the input audio. We construct ad-              the target as the union of species present in both recordings.
+ditional metadata prediction heads as small multilayer per-         However, defining the location metadata targets as the aver-
+ceptrons (MLPs) each project the spatially-aggregated em-           age of the two recordings’ latitude and longitude may result
+bedding into a dimension appropriate for the given meta-            in nonsensical targets, for example. In practice, the meta-
+data. The specific architecture details for each MLP—               data prediction tasks used in M ETA P ERCH are all framed as
+number of hidden layers, hidden dimension, and activation           classification tasks, and we found that naively constructing
+function—are treated as hyperparameters.                            a multihot target with all individual classes worked well.
+From our large-scale empirical study, we find that loca-            Another edge case to consider is how to handle metadata
+tion, season, and background species as auxiliary predic-           that is only available in some but not all of the mixed
+tion tasks yield a strong model. These metadata are also            recordings. In such cases, we still mix the audio from
+intuitively correlated with species identification. Predict-        all recordings, but only mix metadata that is present. Al-
+ing location incentivizes the model to also attend to ambi-         though this design leads to potential mislabeling for cases
+ent and background sounds for potential geographic cues,            with missing metadata, in practice, we observe that it works
+which should be helpful in soundscapes. As in Weyand                better than the other alternatives we explored.
+et al. (2016), we group neighboring locations into S2
+cells (Google, 2025) and treat location prediction as a clas-       Adversarial learning. Some species-metadata correla-
+sification task. In conjunction with location, the season           tions may reflect training biases rather than ecologically
+can add useful context for migratory species. A fraction            grounded relationships. Using such metadata for auxiliary
+of the recordings also include annotations for the back-            training may actually make the model more brittle to do-
+
+
+                                                                4
+                                                      M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+                                                                                                    Sampling
+                                                             Day Part               Quality                              Dataset     Class Rarity    Text Embed
+                                                                                                      Rate
+
+
+                                                                                                                                                      MetaPerch
+                                                                                                                                     Background
+                                                                                                        Location           Season
+                                                                                                                                      Species
+                                                        M
+                                                                                                                                                       BioBaseline
+
+                                                                       Multi-hot/         Missing                  Backbone
+                                                         M   Mixup   dense vector        Metadata                                   Embeddings        Species
+                                                                Standard              Adversarial              (EfficientNet-B3)
+                                                                Training               Training
+
+                                                             Figure 3. Method diagram. Overview of BioBaseline and M ETA P ERCH.
+
+
+                           100                                                                              BEANS detection tasks, Weldy calltype (Weldy et al.,
+
+
+
+
+Percentage of recordings
+                                                                                                            2024), and Powdermill and Caples)
+                            80                                              Combined as
+                                                                                                         3. novel species linear probing (training sets of BEANS
+                                                                            free-form text
+                            60                                                                              classification tasks, DCLDE (Palmer et al., 2025),
+                                                                                                            NOAA (NOAA Pacific Islands Fisheries Science Cen-
+                            40                                                                              ter, 2021), ReefSet (Williams et al., 2025), and some
+                                                                                                            other tasks from Ghani et al. (2023))
+                            20
+                                                                                                        We average the ROC-AUCs in each validation task cate-
+                             0                                                                          gory and then compute a geometric average over the three
+                                    n n rt d y e e e x e s
+                            o c atio Seaso ay Pakgroun Qualit p. Rat all Type Stag Serophon Note        categories, which we use for model selection. To tune
+                           L             D ac
+                                            B           Sam C Lif                  Mic                  hyperparameters, we use Vizier (Golovin et al., 2017), a
+                                                                                                        black-box optimization algorithm. Refer to Section A.6
+    Figure 4. Metadata availability. Percentage of recordings across                                    for an overview of our hyperparameter optimization search
+    the full training dataset which have each metadata type.
+                                                                                                        spaces and selected values.
+
+                                                                                                        4. Results and discussion
+    main shift. In such cases, we can encourage embeddings to
+    be agnostic to—rather than predictive of—such “spurious”                                            We investigate the impacts of metadata through the perfor-
+    metadata by leveraging an idea introduced in domain ad-                                             mance of M ETA P ERCH on an extensive evaluation suite
+    versarial networks (Ganin et al., 2016) and using a gradient                                        consisting of 17 species identification datasets. For each
+    reversal layer (Osumi et al., 2019) between the backbone                                            benchmark, we describe the evaluation setup, then dis-
+    and the metadata prediction heads. By maintaining the for-                                          cuss our performance on it. For hyperparameter tuning,
+    ward pass while negating the backward pass, this layer en-                                          we use Vizier (Golovin et al., 2017), Python-based service
+    sures that the metadata head is trained with the usual gra-                                         for black-box optimization, with identical numbers of tri-
+    dients while incentivizing the model to learn embeddings                                            als to perform model selection for both M ETA P ERCH and
+    that worsen metadata prediction. Our model selection pro-                                           BioBaseline. The selected hyperparameters are then used
+    cedure is allowed to explore both standard and adversarial                                          to retrain models 5 times with different random seeds to
+    training for each metadata source.                                                                  compute the mean and standard deviation on each metric.
+                                                                                                        We report the mean performance in the tables below, and
+    3.4. Validation datasets and model selection                                                        include additional results with standard deviations in Sec-
+                                                                                                        tion A.7.
+    In alignment with the model selection procedure presented
+    in van Merriënboer et al. (2025), we validate on tasks that                                        4.1. BirdSet benchmark
+    mirror some aspects of the evaluation setup while ensuring
+    that there is no test set leakage. We perform model selec-                                          We present our results on BirdSet (Rauch et al., 2025b) in
+    tion based on three tasks categories:                                                               Table 2 and Figure 5. The benchmark includes seven avian
+                                                                                                        datasets from North and South America, the Hawai’ian is-
+            1. observed-species classification (Powdermill (Denton                                      lands, and Europe. Each PAM recording is accompanied
+               et al., 2022) and Caples (Denton et al., 2022))                                          with dense species annotations (bounding boxes), which
+            2. one-shot embedding retrieval (training sets of
+
+                                                                                                    5
+                          M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+Table 2. BirdSet benchmark results. Species identification performance on BirdSet. Our results are means of 5 runs. For each dataset,
+bold: best; underline: second best. Improvements over the BioBaseline baseline are shown in the last row.
+
+   Method                        PER              NES             UHH            HSN               NBP            SSW          SNE                    Mean
+                                                      ROC-AUC (Trained Classification Head)                                                ROC-AUC                  cmAP
+   Perch 1.0                    0.700            0.900            0.760          0.860             0.910          0.910        0.830          0.839                 0.356
+   Audio ProtoPNet-5            0.790            0.930            0.870          0.920             0.930          0.970        0.860          0.896                 0.424
+   BirdMAE-L                    0.820            0.910            0.820          0.900             0.940          0.930        0.880          0.886                 0.440
+   Rauch et al. (2025b)         0.720            0.880            0.790          0.890             0.920          0.930        0.830          0.851                 0.360
+   Perch 2.0                    0.786            0.953            0.912          0.915             0.933          0.973        0.883          0.908                 0.431
+   BioBaseline                  0.756            0.942            0.874          0.893             0.935          0.971        0.868          0.891                 0.432
+   M ETA P ERCH                 0.801            0.948            0.900          0.909             0.937          0.971        0.874          0.906                 0.438
+                                (+0.045)         (+0.006)         (+0.026)       (+0.016)          (+0.002)       (+0.000)     (+0.006)       (+0.015)              (+0.006)
+
+
+
+Table 3. BEANS benchmark results. Species identification performance on BEANS. Our results are means of 5 runs. For each dataset,
+bold: best; underline: second best. Improvements over the BioBaseline baseline are shown in the last row. For brevity, we use shorthands
+for some datasets (ENA: ENABirds, Humbug: HumbugDB, Gibbon: Hainan Gibbons).
+
+ Method                  Watkins           Bats        Dogs Humbug DCASE                               ENA         Hiceas RFCX Gibbon                          Mean
+                               Classification (Accuracy)                                                  Detection (cmAP)                               Acc         cmAP
+ AVES-Bio                  0.879           0.748       0.950          0.810           0.392            0.555        0.629      0.130       0.284         0.847        0.398
+ Perch 1.0                 0.855           0.718       0.942          0.739           0.283            0.603        0.502      0.232       0.146         0.814        0.353
+ BirdNet                   0.897           0.706       0.885          0.782           0.455            0.648        0.431      0.148       0.279         0.818        0.392
+ BioLingual (FT)           0.894           0.766       0.971          0.817           0.475            0.688        0.677      0.178       0.376         0.862        0.479
+ NatureLM-Audio            0.788             –           –            0.114           0.058            0.314        0.336      0.025       0.005           –          0.148
+ Miron et al. (2025)       0.914           0.681       0.906          0.789           0.465            0.566        0.527      0.118       0.366         0.823        0.408
+ Perch 2.0                 0.870           0.804       0.942          0.770           0.469            0.751        0.575      0.200       0.515         0.847        0.502
+ BioBaseline               0.884           0.804 0.944                0.786           0.477            0.778        0.563      0.196       0.519         0.854        0.506
+ M ETA P ERCH              0.905           0.816 0.961                0.798           0.496            0.787        0.568      0.209       0.500         0.870        0.512
+                           (+0.021)        (+0.012)    (+0.017)       (+0.012)          (+0.019)       (+0.009)     (+0.005)    (+0.013)   (-0.019)      (+0.016)     (+0.006)
+
+
+
+
+we treat as a detection problem. Since all species in these                                 formance for PER (Peru) (Hopping et al., 2022), UHH
+datasets are present in our training corpus, we use the                                     (Hawai‘i) (Navine et al., 2022), and NES (Colombia,
+trained prototype learning head directly for species predic-                                Costa Rica), with an improvement of 0.025 ROC-AUC
+tion and compute ROC-AUC scores.                                                            points on average. On the other hand, the North Amer-
+                                                                                            ican and Western European datasets (HSN (Clapp et al.,
+Metadata improves transfer to soundscapes for known
+                                                                                            2023), NBP (Morfi et al., 2019), SSW (Kahl et al., 2022a),
+species. BirdSet captures model performance under the
+                                                                                            SNE (Kahl et al., 2022b)) have relatively smaller im-
+acoustic (focal → soundscape) distribution shift. We see
+                                                                                            provements, averaging at 0.006 ROC-AUC points. These
+consistent improvements for M ETA P ERCH over BioBase-
+                                                                                            results suggest that metadata auxiliary training signal—
+line across datasets, with an increase of 0.015 in ROC-AUC
+                                                                                            particularly from location and season—encodes additional
+on average. This improvement could be partly attributed
+                                                                                            information that may help bridge the data gap for underrep-
+to learning embeddings that attend to and are predictive of
+                                                                                            resented regions.
+background species. M ETA P ERCH also performs favorably
+in comparison to recent approaches: its ROC-AUC is 0.002
+below the SotA, Perch 2.0, a more complex model.                                            4.2. BEANS benchmark
+
+Metadata helps more in underrepresented regions. The                                        The BEnchmark of Animal Sounds, BEANS (Hagiwara
+geographic distribution of our training datasets (Figure 2)                                 et al., 2023), includes 12 bioacoustic and miscellaneous
+is highly imbalanced: South America and Hawai’i, among                                      audio datasets. For each dataset, a train split is included,
+others, are underrepresented compared to North America                                      which we use to train prototype learning probes on the
+and Western Europe. In BirdSet, we observe strong per-                                      model’s frozen embeddings. We treat datasets with focal
+                                                                                            recordings as classification tasks and report accuracy, and
+
+                                                                                    6
+                                 M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+           Performance on bioacoustics benchmarks                                             bons (Dufuorq et al., 2021), which feature marine mam-
+            BirdSet       BioBaseline     BEANS                                               mals, anurans, and primates, respectively. We suspect that
+         HSN              NBP                           DCASE      ENABirds
+                                  MetaPerch                                                   while M ETA P ERCH improves transfer under species and
+                                         Humbug                               Hiceas          acoustic shifts on their own, the benefits diminish when
+                                           DB
+UHH                                SSW
+                                                                                              both shifts are present in conjunction.
+                  0.90x                                          0.90x
+                                                                                Hainan        Overall, M ETA P ERCH achieves SotA performance on
+                  0.97x
+                                         Dogs                    0.97x          Gibbons       BEANS classification and detection tasks, outperforming
+                  1.03x                                          1.03x                        the next best model by 0.008 accuracy and 0.006 cmAP
+   PER                          SNE
+                                                 Bats                    RFCX                 points.
+                NES                                         Watkins
+                                Domain shifts                                                 4.3. WABAD
+               Species                Acoustic                  Geographic
+                                                                                              WABAD (Pérez-Granados et al., 2025) is a soundscape
+Figure 5. Performance on bioacoustic benchmarks. Visualiza-                                   dataset consisting of 1,192 bird species from around the
+tion of our performance relative to the baseline. For each dataset,
+we present the same metric used in Tables 2 and 3 (ROC-AUC
+                                                                                              world. It is geographically diverse, particularly with
+for BirdSet, Accuracy & cmAP for BEANS). We highlight the                                     recordings from Africa, Asia, and New Zealand—regions
+domain shifts (species, acoustic, geographic) in each dataset to                              that are less prominent in the other evaluation datasets.
+better illustrate scenarios where metadata is beneficial.                                     Similar to BirdSet, we use the trained classifier heads (lin-
+                                                                                              ear and prototype learning) directly to compute ROC-AUC.
+                                                                                              We also report a one-shot retrieval metric, similar to the
+those consisting of PAM soundscapes (with dense labels)                                       validation tasks. Our results are presented in Table 4.
+as detection tasks and report cmAP. Our results are pre-                                      Metadata helps in globally distributed tasks. While the
+sented in Table 3 and Figure 5. Among the datasets pre-                                       other benchmarks include datasets from different parts of
+sented in BEANS, we include only the bioacoustic tasks,                                       the world, most tasks are geographically limited on their
+and exclude CBI (Howard et al., 2020) because of potential                                    own, and the model is tasked with differentiating record-
+overlap with our training set.                                                                ings within a task only. For tasks with species from dif-
+Metadata helps transfer to novel species for focal                                            ferent parts of the world, correlations with metadata such
+recordings. BEANS classification tasks include focal                                          as location can be incredibly useful. In WABAD, M ETA -
+recordings with species and classes either completely un-                                     P ERCH improves over the baseline by 0.070 and 0.018
+observed or relatively rare in our training corpus. We ob-                                    (ROC-AUC) for linear and prototype learning probes, re-
+serve consistent benefit on all classification tasks, with an                                 spectively. Table 3 shows similar results with the other
+improvement of 0.016 on average accuracy. Notably, on                                         globally distributed tasks in BEANS: Watkins and Hum-
+Watkins (Sayigh et al., 2016) and Bats (Prat et al., 2017)                                    bugDB.
+accuracy improves by 0.021 and 0.012, respectively, even                                      Metadata benefits vary across biomes. We evaluate
+though aquatic and very high frequency bat sounds differ                                      the performance of models on recordings from different
+greatly from the predominantly avian sounds in our training                                   biomes in WABAD. The Tropical and Sub-tropical biome
+data. HumbugDB (Kiskin et al., 2021) contains mosquito                                        has the highest improvements of 0.023, while for deserts,
+data from different parts of the world, and encoded loca-                                     we see a marked drop of 0.024 ROC-AUC. These results
+tion information may explain M ETA P ERCH’s better perfor-                                    suggest that the benefits for metadata are not uniform, and
+mance. M ETA P ERCH also seems to better capture intra-                                       that recording environment may be correlated to the benefit
+species variations in the Dogs dataset (Yin & McCowan,                                        of metadata for species identification.
+2004).
+                                                                                              Metadata allows embeddings to encode habitat infor-
+Metadata helps transfer to soundscapes for novel                                              mation. In Figure 6, we also visualize our and baseline em-
+species. Performance on the BEANS detection tasks cap-                                        beddings, colored by the biomes. Our embeddings appear
+tures model performance under both acoustic and species                                       more separable by biome, albeit still fragmented, with dis-
+shift. M ETA P ERCH also generally outperforms BioBase-                                       tinct sub-clusters forming within each biome. This struc-
+line here, with an improvement of 0.006 on Mean cmAP.                                         ture is also visible in the visualizations colored by species
+We observe strong improvements of 0.009 and 0.019 ROC-                                        in Section A.8. Since this is a multi-species detection
+AUC on the avian datasets ENABirds (Chronister et al.,                                        dataset, we suspect that these sub-clusters correspond to
+2021) and DCASE (Morfi et al., 2021), respectively. In                                        species combinations that co-occur frequently.
+contrast, metadata has limited benefit for the other datasets
+Hiceas (NOAA Pacific Islands Fisheries Science Center,
+2022), RFCX (LeBien et al., 2020), and Hainan Gib-
+
+                                                                                          7
+                         M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+Table 4. WABAD results. Species identification performance on WABAD, over the full dataset (left), and separated by biome (right).
+Our results are means of 5 runs. For each metric, bold represents the best performance.
+
+ Method                         Mean ROC-AUC                                                                           BioBaseline
+                                                                                                                       MetaPerch
+                           1-shot     Linear    Proto
+ Perch 2.0                  0.919     0.739     0.924
+ BioBaseline                0.912     0.741     0.928
+ M ETA P ERCH (ours)        0.917     0.811     0.946
+
+
+         BioBaseline                      MetaPerch                 Method            WABAD Val      Method         WABAD Val
+                                                                    Best Vizier      0.946 0.880 M ETA P ERCH 0.946 0.880
+                                                                    Median Vizier    0.952 0.870 Mix iff all   0.945 0.874
+                                                                    Gradient Surgery 0.944 0.874 Weighted mean 0.947 0.876
+                                                                    Dynamic equalize 0.905 0.875 No mixup      0.941 0.869
+                                                                         (a) Multi-loss training      (b) Metadata mixup variants
+                                                                    Table 5. Ablations. We report ROC-AUC of prototype learning
+                                                                    head on WABAD as well as the model-selection validation metric.
+
+
+                                                                    Vega-Hidalgo et al., 2023) datasets from BirdSet, we ex-
+Figure 6. Embedding visualizations. 2D UMAP projections             clude all species present in these datasets from our train-
+of BioBaseline (left) and M ETA P ERCH (right) embeddings of
+WABAD windows, colored by biome.
+                                                                    ing data and retrain BioBaseline and M ETA P ERCH. The
+                                                                    task is framed as few shot classification, where a few iNat-
+                                                                    uralist windows of each species are used to train a linear
+                                                                    probe, which is then evaluated on 1) the Xeno-Canto subset
+4.4. Ablations
+                                                                    containing held-out species and 2) the PAM datasets them-
+M ETA P ERCH design choices. First, we study the ef-                selves. While the latter contains both species distribution
+fects of different design choices in M ETA P ERCH. For the          and acoustic shifts, the former allows us to study species
+multi-loss training strategy (Table 5a), our validation per-        distribution shift in isolation.
+formance suggests that treating the weights of each meta-
+                                                                    These results are presented in Figure 7a. For lower shots,
+data loss as hyperparameters to be optimized works better
+                                                                    we observe that M ETA P ERCH outperforms BioBaseline for
+than more involved strategies such as dynamic equalization
+                                                                    both Xeno-Canto held-out and the soundscape datasets.
+or gradient surgery (Yu et al., 2020). This is likely because
+                                                                    This trend reverses for higher shots in the Xeno-Canto
+all of our losses are softmax cross entropies, have simi-
+                                                                    held-out set, suggesting potential shortcomings of M ETA -
+lar gradient landscapes and are in similar orders of magni-
+                                                                    P ERCH. The Xeno-Canto held-out set reflects an artificial
+tudes. For mixup (Table 5b), we observe that our mixing of
+                                                                    setting designed to disentangle the effects of acoustic and
+any present metadata attains better validation performance
+                                                                    species shifts, whereas PAM soundscape experiments are
+than the stricter choice of mixing a metadata if and only if
+                                                                    more representative of natural deployment conditions. We
+(iff) it is present for all. Using a weighted mean also leads
+                                                                    report on both to provide a holistic picture of M ETA P ERCH,
+to similar drops, and all 3 are better than no mixup at all.
+                                                                    but we expect PAM soundscape results to be more reflec-
+In these experiments, we note a disconnect between the val-         tive of actual metadata benefits in practice.
+idation and WABAD performance: for example, after sort-
+                                                                    Effects of missing metadata. We expect the benefits of-
+ing the Vizier trials by their validation performance, the
+                                                                    fered by a particular metadata to increase as more of this
+median trial actually performs better on WABAD than the
+                                                                    metadata is available. To better understand the sensitivity
+best one. Since our design choices are driven by the vali-
+                                                                    of model performance to metadata availability, we observe
+dation performance, we may miss out on some test perfor-
+                                                                    performance with location prediction when fractions of the
+mance improvements, and these results highlight the chal-
+                                                                    metadata are artificially marked as missing. The results,
+lenges of choosing appropriate validation tasks.
+                                                                    presented in Figure 7b, show that while the performance
+BIRB. We analyze the performance of M ETA P ERCH under              decreases as lesser metadata is present, there are still no-
+controlled distribution shift experiments, similar to those         ticeable improvements over baseline for as low as 1% avail-
+proposed in BIRB (Hamer et al., 2023). Focusing on the              ability. This further highlights the strong potential of meta-
+Hawai‘i (Navine et al., 2022) and Coffee Farms (Álvaro             data, and supports our choice of including metadata even if
+
+                                                                8
+                                                      M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+
+                                       0.90
+                                                   Xeno-Canto held-out                PAM soundscape                                              Effects of Missing Metadata
+                                                                                                                                                        Location
+                                       0.85
+
+
+
+                    Few-shot ROC AUC
+                                                                                                                                          0.940         Baseline
+
+
+                                                                                                                          WABAD ROC-AUC
+                                       0.80
+                                       0.75                                                                                               0.935
+                                       0.70
+                                                     Dataset            Method                                                            0.930
+                                       0.65          Coffee farms       MetaBio
+                                                                        MetaPerch
+                                                     Hawai i            BioBaseline
+                                                                        BioBaseline
+
+                                               1       2       4    8       16 1       2    4           8            16                       10 2             10 1            100
+                                                            Shots                          Shots                                                     Metadata Present Fraction
+                                                   (a) BIRB (Hamer et al., 2023) few shot probe                                                    (b) Missing metadata
+                                               Individual metadata performance                                                            Location prediction formulations
+                                                                                                                                                                          Baseline
+
+
+                                                                                                    WABAD ROCAUC
+                    0.94
+
+
+
+    WABAD ROC-AUC
+                    0.93                                                                                           0.94
+                    0.92
+                                                                               Baseline                            0.93
+                    0.91                                                       Standard
+                    0.90                                                       Adversarial
+                                n     n     r t    d    d      y      t       y       e                                 tes     ian Hav.evel 7evel 6 Hier. -Hier. oCLIP tCLIP
+                        Loc
+                            atio Seaso ay Pa kgroun Embe Qualit Datase l Rarit p. Rat
+                                       D ac Text                      e                                             Car               L L               Sp Ge Sa
+                                          B                        Lab Sa     m                                             Regression Classification Distillation
+                                              (c) Performance with different metadata                                          (d) Location prediction formulations.
+Figure 7. Ablations. For (a), we report few-shot linear probe performance on BIRB (Hamer et al., 2023). For (b-d), we report ROC-
+AUC achieved by prototype learning head on WABAD.
+
+
+they are available for only a fraction of the training data.                                        5. Conclusion and future work
+Individual metadata performance. We observe improve-                                                Metadata offers a rich source of auxiliary supervi-
+ments by encouraging features to be predictive of most                                              sion for bioacoustics foundation models: learning with
+metadata on their own, with boosts ranging from 0.008                                               metadata improves species identification by leveraging
+for Day-Part to 0.019 ROC-AUC points for Background                                                 species–metadata correlation. Global patterns in readily
+Species (Figure 7c). Adversarial training is better for day-                                        available metadata such as location and time can help
+part and text embeddings. Interestingly, we observe simi-                                           species identification and increase robustness to various do-
+lar performance for both standard and adversarial training                                          main shifts. Our study demonstrates the potential of using
+with sampling rate and quality. Background species and lo-                                          such metadata as auxiliary losses, highlights the most ben-
+cation have the most improvement with standard training,                                            eficial metadata sources, and explores the effects of differ-
+and the most drops with adversarial training, highlighting                                          ent design choices in this paradigm. Strong performance
+their importance for robust bioacoustic features.                                                   benefits with our simple approach presents a lower bound
+Location prediction formulations. Each metadata pre-                                                for metadata benefits and lays the groundwork for future
+diction task can be formulated in a number of ways, with                                            research in metadata-aware species identification.
+corresponding prediction heads and losses. We explore                                               An interesting future direction is in the design of alternative
+some formulations of location prediction in Figure 7d (ad-                                          paradigms such as pre-training or test-time conditioning.
+ditional details in Section A.4). Strong WABAD perfor-                                              Extending our method to other relevant metadata and base
+mance across different formulations (regression, classifica-                                        foundation models would make for meaningful follow-up
+tion, and distillation) underscores the potential of location                                       work. Metadata could also guide data sampling in an ef-
+prediction. S2 cell classification at level 7 (average cell area                                    fort to alleviate some spatiotemporal biases or construct
+is roughly 50,000km2 ) performs best, followed closely by                                           training curricula. We hope the evidence presented in this
+Cartesian regression. Finding a suitable loss formulation                                           work motivates researchers to consider incorporating di-
+involves a tradeoff between learnability and specificity. For                                       verse metadata and auxiliary supervision signals when con-
+example, a coarser-grained S2 cell mapping may be easier                                            structing datasets and benchmarks.
+to predict, but misses finer geographical context.
+
+                                                                                                9
+                        M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+Acknowledgements                                                      case of gibbon’s vocal signatures. In Interspeech 2024,
+                                                                      pp. 132–136. ISCA; ISCA, 2024.
+We thank Bart van Merrienboer, Tom Denton and Lauren
+Harrell for their perspectives around this work. We thank           Chasmai, M., Shepard, A., Maji, S., and Van Horn, G. The
+Richard Song for guidance on deploying large-scale Vizier             inaturalist sounds dataset. Advances in Neural Informa-
+hyperparameter tuning.                                                tion Processing Systems, 37:132524–132544, 2024.
+                                                                    Chasmai, M., Liu, W., Maji, S., and Van Horn,
+Impact statement                                                      G. Bioacoustic geolocation: Species sounds as geo-
+Potential misuse: wildlife disruption or harm. An im-                 graphic signals. In Forty-third International Confer-
+portant goal of bioacoustics research in general is to aid            ence on Machine Learning, 2026. URL https://
+conservation efforts and biodiversity monitoring by au-               openreview.net/forum?id=okWAqiCEQD.
+tomating and scaling species identification. However, these         Chen, C., Li, O., Tao, D., Barnett, A., Rudin, C., and Su,
+models could also be used to harm species of interest. For            J. K. This looks like that: deep learning for interpretable
+example, species of interest could be identified using bioa-          image recognition. Advances in neural information pro-
+coustic monitoring setups with species identification to lo-          cessing systems, 32, 2019.
+cate species of interest, and this information could be used
+to harass, trap, or poach species.                                  Chronister, L., Rhinehart, T., Place, A., and Kitzes, J. An
+                                                                      annotated set of audio recordings of eastern north amer-
+For M ETA P ERCH in particular, metadata such as location
+                                                                      ican birds containing frequency, time, and species infor-
+can be another cause for concern. While we do not re-
+                                                                      mation. Ecology, 102(6):e03329–e03329, 2021.
+lease metadata prediction heads, our embeddings may still
+be used to train geolocalization models to locate species           Clapp, M., Kahl, S., Meyer, E., McKenna, M., Klinck,
+of interest. However, the S2 cell level used (L7) is coarse           H., and Patricelli, G. A collection of fully-annotated
+enough (average cell area of around 50,000 square kilome-             soundscape recordings from the southern sierra nevada
+ters) that predicting the S2 cell at that level would not be          mountain range. Zenodo, 2023. doi: 10.5281/zenodo.
+useful for poaching purposes.                                         7525805.     URL https://doi.org/10.5281/
+                                                                      zenodo.7525805.
+Personally identifiable information. Human voice or
+other personally identifiable content may be present in the         Cohen, Y., Nicholson, D., Sanchioni, A., Mallaber, E. K.,
+citizen science platforms such as iNaturalist and Xeno-               Skidanova, V., and Gardner, T. J. Tweetynet: a neural
+Canto, and consequently, our training data. Since the                 network that enables high-throughput, automated anno-
+recordings are openly available and licensed for research             tation of birdsong. BioRxiv, pp. 2020–08, 2020.
+use, we do not obfuscate or modify the data for training.
+                                                                    Cole, E., Van Horn, G., Lange, C., Shepard, A., Leary,
+                                                                      P., Perona, P., Loarie, S., and Mac Aodha, O. Spatial
+References                                                            implicit neural representations for global-scale species
+Brown, C. F., Kazmierski, M. R., Pasquarella, V. J., Ruck-            mapping. In International conference on machine learn-
+  lidge, W. J., Samsikova, M., Zhang, C., Shelhamer, E.,              ing, pp. 6320–6342. PMLR, 2023.
+  Lahera, E., Wiles, O., Ilyushchenko, S., et al. Alphaearth
+                                                                    Denton, T., Wisdom, S., and Hershey, J. R. Improving bird
+  foundations: An embedding field model for accurate and
+                                                                      classification with unsupervised sound separation. In
+  efficient global mapping from sparse label data. arXiv
+                                                                      ICASSP 2022-2022 IEEE International Conference on
+  preprint arXiv:2507.22291, 2025.
+                                                                      Acoustics, Speech and Signal Processing (ICASSP), pp.
+                                                                      636–640. IEEE, 2022.
+Burns, A., Harrell, L., van Merriënboer, B., Dumoulin,
+  V., Hamer, J., and tom denton. Perch 2.0 transfers                Donnelly, J., Barnett, A. J., and Chen, C. Deformable
+  ’whale’ to underwater tasks. In The Thirty-Ninth Annual             protopnet: An interpretable image classifier using de-
+  Conference on Neural Information Processing Systems                 formable prototypes. In Proceedings of the IEEE/CVF
+  workshop: AI for non-human animal communication,                    conference on computer vision and pattern recognition,
+  2025. URL https://openreview.net/forum?                             pp. 10265–10275, 2022.
+  id=xmZpX2ZWn2.
+                                                                    Dufuorq, E., Durbach, I., Hansford, J., Hoepfner, A., Ma,
+                                                                      H., Bryant, J., Stender, C., Li, W., Liu, Z., Chen, Q.,
+Cauzinille, J., Favre, B., Marxer, R., Clink, D., Ahmad,              et al. Automated detection of hainan gibbon calls for
+  A. H., and Rey, A. Investigating self-supervised speech             passive acoustic monitoring. Remote Sensing in Ecology
+  models’ ability to classify animal vocalizations: The               and Conservation, 2021.
+
+                                                               10
+                        M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+Fonseca, E., Favory, X., Pons, J., Font, F., and Serra,             Hamer, J., Triantafillou, E., Van Merriënboer, B., Kahl, S.,
+  X. FSD50K: An open dataset of human-labeled sound                   Klinck, H., Denton, T., and Dumoulin, V. BIRB: A gen-
+  events. IEEE/ACM Transactions on Audio, Speech, and                 eralization benchmark for information retrieval in bioa-
+  Language Processing, 30:829–852, 2022.                              coustics. arXiv preprint arXiv:2312.07439, 2023.
+
+Frommolt, K.-H. The archive of animal sounds at the                 Heinrich, R., Rauch, L., Sick, B., and Scholz, C. Audio-
+  humboldt-university of berlin. Bioacoustics, 6(4):293–              protopnet: An interpretable deep learning model for bird
+  296, January 1996.                                                  sound classification. Ecological Informatics, 87:103081,
+                                                                      2025.
+Ganin, Y., Ustinova, E., Ajakan, H., Germain, P.,
+  Larochelle, H., Laviolette, F., March, M., and Lem-               Hopping, W. A., Kahl, S., and Klinck, H. A collection of
+  pitsky, V. Domain-adversarial training of neural net-               fully-annotated soundscape recordings from the south-
+  works. Journal of machine learning research, 17(59):                western amazon basin. Zenodo, September 2022. doi:
+  1–35, 2016.                                                         10.5281/zenodo.7079124. URL https://doi.org/
+                                                                      10.5281/zenodo.7079124.
+Gebhard, A., Triantafyllopoulos, A., Bez, T., Christ, L.,
+                                                                    Howard, A., Klinck, H., Dane, S., Kahl, S., tom den-
+  Kathan, A., and Schuller, B. W. Exploring meta infor-
+                                                                      ton, and Denton, T.     Cornell birdcall identifica-
+  mation for audio-based zero-shot bird classification. In
+                                                                      tion. https://kaggle.com/competitions/
+  ICASSP 2024-2024 IEEE International Conference on
+                                                                      birdsong-recognition, 2020. Kaggle.
+  Acoustics, Speech and Signal Processing (ICASSP), pp.
+  1211–1215. IEEE, 2024.                                            iNaturalist.   https://www.inaturalist.org,
+                                                                      2024. Accessed on Nov 1, 2025.
+Ghani, B., Denton, T., Kahl, S., and Klinck, H. Global
+  birdsong embeddings enable superior transfer learning             iNaturalist contributors. iNaturalist research-grade obser-
+  for bioacoustic classification. Scientific Reports, 13(1):          vations, 2025.
+  22876, 2023.
+                                                                    Irfan, M., Jiangbin, Z., Ali, S., Iqbal, M., Masood, Z., and
+Gil, D. and Llusia, D. The bird dawn chorus revisited. Cod-            Hamid, U. Deepship: An underwater acoustic bench-
+  ing strategies in vertebrate acoustic communication, pp.             mark dataset and a separable convolution based autoen-
+  45–90, 2020.                                                         coder for classification. Expert Systems with Applica-
+                                                                       tions, 183:115270, 2021.
+Golovin, D., Solnik, B., Moitra, S., Kochanski, G., Karro,
+  J., and Sculley, D. Google vizier: A service for black-           Jeantet, L. and Dufourq, E. Improving deep learning acous-
+  box optimization. In Proceedings of the 23rd ACM                    tic classifiers with contextual information for wildlife
+  SIGKDD international conference on knowledge discov-                monitoring. Ecological Informatics, 77:102256, 2023.
+  ery and data mining, pp. 1487–1495, 2017.                         Kahl, S., Wood, C. M., Eibl, M., and Klinck, H. BirdNET:
+                                                                      A deep learning solution for avian diversity monitoring.
+Google. S2 geometry library.
+                                                                      Ecological Informatics, 61:101236, 2021.
+  urlhttps://github.com/google/s2geometry, 2025.        Ac-
+  cessed: 2025-12-06.                                               Kahl, S., Charif, R., and Klinck, H. A collection of
+                                                                      fully-annotated soundscape recordings from the north-
+Groenendijk, R., Karaoglu, S., Gevers, T., and Mensink,               eastern united states. Zenodo, August 2022a. doi:
+  T. Multi-loss weighting with coefficient of variations.             10.5281/zenodo.7018484. URL https://doi.org/
+  In Proceedings of the IEEE/CVF winter conference on                 10.5281/zenodo.7018484.
+  applications of computer vision, pp. 1469–1478, 2021.
+                                                                    Kahl, S., Wood, C. M., Chaon, P., Peery, M. Z., and Klinck,
+Haas, L., Skreta, M., Alberti, S., and Finn, C. Pigeon:               H. A collection of fully-annotated soundscape record-
+  Predicting image geolocations. In Proceedings of the                ings from the western united states. Zenodo, September
+  IEEE/CVF Conference on Computer Vision and Pattern                  2022b. doi: 10.5281/zenodo.7050014. URL https:
+  Recognition, pp. 12893–12902, 2024.                                 //doi.org/10.5281/zenodo.7050014.
+
+Hagiwara, M., Hoffman, B., Liu, J.-Y., Cusimano, M., Ef-            Kath, H., Gouvêa, T. S., and Sonntag, D. Active and
+  fenberger, F., and Zacarian, K. Beans: The benchmark                transfer learning for efficient identification of species in
+  of animal sounds. In ICASSP 2023-2023 IEEE Interna-                 multi-label bioacoustic datasets. In Proceedings of the
+  tional Conference on Acoustics, Speech and Signal Pro-              2024 International Conference on Information Technol-
+  cessing (ICASSP), pp. 1–5. IEEE, 2023.                              ogy for Social Good, pp. 22–25, 2024.
+
+                                                               11
+                        M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+Kendall, A., Gal, Y., and Cipolla, R. Multi-task learn-             Morfi, V., Nolasco, I., Lostanlen, V., Singh, S., Strandburg-
+  ing using uncertainty to weigh losses for scene geometry           Peshkin, A., Gill, L. F., Pamula, H., Benvent, D., and
+  and semantics. In Proceedings of the IEEE conference               Stowell, D. Few-shot bioacoustic event detection: A new
+  on computer vision and pattern recognition, pp. 7482–              task at the dcase 2021 challenge. In DCASE, pp. 145–
+  7491, 2018.                                                        149, 2021.
+Khanal, S., Xing, E., Sastry, S., Dhakal, A., Xiong, Z., Ah-        Moummad, I., Serizel, R., Benetos, E., and Farrugia, N.
+  mad, A., and Jacobs, N. Psm: Learning probabilistic em-            Domain-invariant representation learning of bird sounds.
+  beddings for multi-scale zero-shot soundscape mapping.             arXiv preprint arXiv:2409.08589, 2024.
+  In Proceedings of the 32nd ACM International Confer-
+  ence on Multimedia, pp. 1361–1369, 2024.                          Navine, A., Kahl, S., Tanimoto-Johnson, A., Klinck, H.,
+                                                                      and Hart, P. A collection of fully-annotated soundscape
+Kingma, D. P. and Ba, J. Adam: A method for stochas-                  recordings from the island of hawai‘i. Zenodo, Septem-
+  tic optimization. International Conference on Learning              ber 2022. doi: 10.5281/zenodo.7078499. URL https:
+  Representations, 2015.                                              //doi.org/10.5281/zenodo.7078499.
+Kiskin, I., Sinka, M., Cobb, A. D., Rafique, W., Wang,
+                                                                    NOAA Pacific Islands Fisheries Science Center. Pacific
+  L., Zilli, D., Gutteridge, B., Dam, R., Marinos, T., Li,
+                                                                     islands passive acoustic network (PIPAN) 10kHz data,
+  Y., et al. Humbugdb: A large-scale acoustic mosquito
+                                                                     2021.
+  dataset. In Thirty-fifth Conference on Neural Informa-
+  tion Processing Systems Datasets and Benchmarks Track             NOAA Pacific Islands Fisheries Science Center. Hawai-
+  (Round 2), 2021.                                                   ian islands cetacean and ecosystem assessment survey
+Klemmer, K., Rolf, E., Robinson, C., Mackey, L., and                 (hiceas) towed array data. edited and annotated for the
+  Rußwurm, M. Satclip: Global, general-purpose loca-                 9th international workshop on detection, classification,
+  tion embeddings with satellite imagery. In Proceedings             localization, and density estimation of marine mammals
+  of the AAAI Conference on Artificial Intelligence, vol-            using passive acoustics (dclde 2022), 2022. Accessed
+  ume 39, pp. 4347–4355, 2025.                                       May 16, 2026.
+
+LeBien, J., Zhong, M., Campos-Cerqueira, M., Velev, J. P.,          Nolasco, I., Moummad, I., Stowell, D., and Benetos, E.
+  Dodhia, R., Ferres, J. L., and Aide, T. M. A pipeline for           Acoustic identification of individual animals with hierar-
+  identification of bird and frog species in tropical sound-          chical contrastive learning. In ICASSP 2025-2025 IEEE
+  scape recordings using a convolutional neural network.              International Conference on Acoustics, Speech and Sig-
+  Ecological Informatics, 59:101113, 2020.                            nal Processing (ICASSP), pp. 1–5. IEEE, 2025.
+
+Liu, W., Chasmai, M., Maji, S., and Van Horn, G. Masked             Osumi, K., Yamashita, T., and Fujiyoshi, H. Domain
+  autoencoders with limited data: Does it work? a                     adaptation using a gradient reversal layer with instance
+  fine-grained bioacoustics case study. arXiv preprint                weighting. In 2019 16th International Conference on
+  arXiv:2605.14031, 2026.                                             Machine Vision Applications (MVA), pp. 1–5. IEEE,
+                                                                      2019.
+Mac Aodha, O., Cole, E., and Perona, P. Presence-only ge-
+ ographical priors for fine-grained image classification. In        Palmer, K., Cummings, E., Dowd, M. G., Frasier, K.,
+ Proceedings of the IEEE/CVF International Conference                 Frazao, F., Harris, A., Houweling, A., Kanes, J., Kirse-
+ on Computer Vision, pp. 9596–9606, 2019.                             bom, O. S., Klinck, H., et al. A public dataset of anno-
+Michaud, F., Sueur, J., Le Cesne, M., and Haupert, S.                 tated orcinus orca acoustic signals for detection and eco-
+ Unsupervised classification to improve the quality of a              type classification. Scientific Data, 12(1):1137, 2025.
+ bird song recording dataset. Ecological Informatics, 74:           Prat, Y., Taub, M., Pratt, E., and Yovel, Y. An annotated
+ 101952, 2023.                                                        dataset of egyptian fruit bat vocalizations across varying
+Miron, M., Robinson, D., Alizadeh, M., Gilsenan-                      contexts and during vocal ontogeny. Scientific data, 4
+ McMahon, E., Narula, G., Pietquin, O., Geist, M.,                    (1):1–7, 2017.
+ Chemla, E., Cusimano, M., Effenberger, F., et al.
+                                                                    Pérez-Granados, C., Morant, J., Darras, K., Marı́n-Gómez,
+ What matters for bioacoustic encoding. arXiv preprint
+                                                                       O. H., Mendoza, I., Muñoz-Mohedano, M. A., Santa-
+ arXiv:2508.11845, 2025.
+                                                                       marı́a-Garcı́a, E., Bastianelli, G., Márquez-Rodrı́guez,
+Morfi, V., Bas, Y., Pamuła, H., Glotin, H., and Stowell, D.            A., Budka, M., Bota, G., la Peña-Rubio, J. M. D.,
+ Nips4bplus: a richly annotated birdsong audio dataset.                de la Morena, E. L. G., Santa-Cruz, M., de la Nava,
+ PeerJ Computer Science, 5:e223, 2019.                                 P., Fernández-Tizón, M., Sánchez-Mateos, H., Barrero,
+
+                                                               12
+                       M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+  A., Traba, J., Osiejuk, T. S., Hart, P. J., Navine, A. K.,          Acoustics, Speech and Signal Processing (ICASSP), pp.
+  Muñoz, A. F. M., de Araujo, C. B., Rosa, G. L. M., Tor-            1–5. IEEE, 2025.
+  res, I. M. D., Catalano, A. L. C., Simões, C. R., Llusia,
+  D., Morales, M. B., Acebes, P., Medina, J. A., Brown,             Sayigh, L., Daher, M. A., Allen, J., Gordon, H., Joyce,
+  N., Astaras, C., Karmiris, I., Navarrete, E., Cauchoix,             K., Stuhlmann, C., and Tyack, P. The watkins marine
+  M., Barbaro, L., Funosas, D., Arend, D., Müeller, S.,              mammal sound database: an online, freely accessible re-
+  González-Garcı́a, F., González-Romero, A., Mammides,              source. In Proceedings of Meetings on Acoustics, vol-
+  C., Pontikis, M., Jacuzzi, G., Olden, J. D., Bombaci,               ume 27, pp. 040013. Acoustical Society of America,
+  S. P., Marcacci, G., Jacot, A., Zurano, J. P., Gangenova,           2016.
+  E., Varela, D. M., Sallo, F. D., Zurita, G. A., Atemasov,         Schwinger, R., Zadeh, P. V., Rauch, L., Kurz, M.,
+  A., Tremblay, J. A., Lamarre, V., Hutschenreiter, A.,               Hauschild, T., Lapp, S., and Tomforde, S. Foundation
+  Monroy-Ojeda, A., Dı́az-Vallejo, M., Chaparro-Herrera,              models for bioacoustics—a comparative review. arXiv
+  S., Briers, R. A., Sousa-Lima, R., Pinheiro, T., da Silva,          preprint arXiv:2508.01277, 2025.
+  W. C., Calvente, A., Molin, A. D., Antonelli, A., Gogol-
+  eva, S., Palko, I., Trong, H. V., Duarte, M. H. L., dos           Sener, O. and Koltun, V. Multi-task learning as multi-
+  Santos Saturnino, N., Silva, S. R., Rainho, A., Lopes,              objective optimization. Advances in neural information
+  P., Schuchmann, K.-L., Marques, M. I., de Oliveira,                 processing systems, 31, 2018.
+  A. S., Littlewood, N. A., Tuanmu, M.-N., Cheng, Y.-
+                                                                    Storchová, L. and Hořák, D. Life-history characteristics of
+  R., Chao, H., Kepfer-Rojas, S., Aguilera, A. L., Bro-
+                                                                      european birds. Global ecology and biogeography, 27
+  tons, L., Feldman, M. J., Imbeau, L., Panwar, P., Weed,
+                                                                      (4):400–406, 2018.
+  A. S., Deshwal, A., da Paz, R. V., Salustio-Gomes, C.,
+  Oliveira-Junior, D. D., Lima-Santos, C. S., Pichorim,             Stowell, D. Computational bioacoustics with deep learn-
+  M., Wuyuan, P., Goodale, E., Attisano, A., Theuerkauf,              ing: a review and roadmap. PeerJ, 10:e13152, 2022.
+  J., and Sebastián-González, E. Wabad: A world an-
+  notated bird acoustic dataset for passive acoustic mon-           Tan, M. and Le, Q. EfficientNet: Rethinking model scaling
+  itoring, June 2025. URL https://doi.org/10.                         for convolutional neural networks. In International Con-
+  5281/zenodo.15629388.                                               ference on Machine Learning, pp. 6105–6114. PMLR,
+                                                                      May 2019.
+Rauch, L., Heinrich, R., Moummad, I., Joly, A., Sick, B.,
+                                                                    Tobias, J. A., Sheard, C., Pigot, A. L., Devenish, A. J.,
+  and Scholz, C. Can masked autoencoders also listen to
+                                                                      Yang, J., Sayol, F., Neate-Clegg, M. H., Alioravainen,
+  birds? arXiv preprint arXiv:2504.12880, 2025a.
+                                                                      N., Weeks, T. L., Barber, R. A., et al. Avonet: morpho-
+                                                                      logical, ecological and geographical data for all birds.
+Rauch, L., Schwinger, R., Wirth, M., Heinrich, R.,
+                                                                      Ecology letters, 25(3):581–597, 2022.
+  Huseljic, D., Herde, M., Lange, J., Kahl, S., Sick, B.,
+  Tomforde, S., et al. Birdset: A large-scale dataset for           Tolkova, I., Chu, B., Hedman, M., Kahl, S., and Klinck,
+  audio classification in avian bioacoustics. In The Thir-            H. Parsing birdsong with deep audio embeddings. arXiv
+  teenth International Conference on Learning Represen-               preprint arXiv:2108.09203, 2021.
+  tations, 2025b.
+                                                                    van Merriënboer, B., Dumoulin, V., Hamer, J., Harrell, L.,
+Robinson, D., Miron, M., Hagiwara, M., Weck, B., Keen,                Burns, A., and Denton, T. Perch 2.0: the bittern les-
+  S., Alizadeh, M., Narula, G., Geist, M., and Pietquin, O.           son for bioacoustics. arXiv preprint arXiv:2508.04665,
+  Naturelm-audio: an audio-language foundation model                  2025.
+  for bioacoustics. arXiv preprint arXiv:2411.07186,
+                                                                    Vellinga, W.-P. and Planqué, B. Xeno-canto. https://
+  2024a.
+                                                                      xeno-canto.org/, May 2005. Accessed: 2025-8-4.
+Robinson, D., Robinson, A., and Akrapongpisak, L. Trans-            Vivanco Cepeda, V., Nayak, G. K., and Shah, M. Geoclip:
+  ferable models for bioacoustics with human language                 Clip-inspired alignment between locations and images
+  supervision. In ICASSP 2024-2024 IEEE International                 for effective worldwide geo-localization. Advances in
+  Conference on Acoustics, Speech and Signal Processing               Neural Information Processing Systems, 36:8690–8701,
+  (ICASSP), pp. 1316–1320. IEEE, 2024b.                               2023.
+Sarkar, E. and Doss, M. M. Comparing self-supervised                Wang, Z. and Tsvetkov, Y. Gradient vaccine: Investigat-
+  learning models pre-trained on human speech and an-                ing and improving multi-task optimization in massively
+  imal vocalizations for bioacoustics processing.  In                multilingual models. In Proceedings of the International
+  ICASSP 2025-2025 IEEE International Conference on                  Conference on Learning Representations (ICLR), 2021.
+
+                                                               13
+                        M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+Weldy, M. J., Denton, T., Fleishman, A. B., Tolchin,
+ J., Mckown, M., Spaan, R. S., Ruff, Z. J., Jenkins,
+ J. M. A., Betts, M. G., and Lesmeister, D. B. Au-
+ dio tagging of avian dawn chorus recordings in cali-
+ fornia, oregon, and washington. Zenodo, March 2024.
+ doi: 10.5281/zenodo.10895837. URL https://doi.
+ org/10.5281/zenodo.10895837.
+
+Weyand, T., Kostrikov, I., and Philbin, J. Planet-photo
+ geolocation with convolutional neural networks. In
+ European conference on computer vision, pp. 37–55.
+ Springer, 2016.
+Wierucka, K., Murphy, D., Watson, S. K., Falk, N., Fichtel,
+ C., León, J., Leu, S. T., Kappeler, P. M., Briefer, E. F.,
+ Manser, M. B., et al. Same data, different results? ma-
+ chine learning approaches in bioacoustics. Methods in
+ Ecology and Evolution, 16(8):1574–1586, 2025.
+Williams, B., van Merriënboer, B., Dumoulin, V., Hamer,
+ J., Fleishman, A. B., McKown, M., Munger, J., Rice,
+ A. N., Lillis, A., White, C., et al. Using tropical reef,
+ bird and unrelated sounds for superior transfer learning
+ in marine bioacoustics. Philosophical Transactions B,
+ 380(1928):20240280, 2025.
+
+Wu, R., Wang, H., Chen, H.-T., and Carneiro, G. Deep
+ multimodal learning with missing modality: A survey.
+ arXiv preprint arXiv:2409.07825, 2024.
+Xeno Canto.      https://www.xeno-canto.org,
+  2024. Accessed on Nov 1, 2025.
+
+Yin, S. and McCowan, B. Barking in domestic dogs: con-
+  text specificity and individual identification. Animal be-
+  haviour, 68(2):343–355, 2004.
+Yu, T., Kumar, S., Gupta, A., Levine, S., Hausman, K.,
+  and Finn, C. Gradient surgery for multi-task learning.
+  Advances in neural information processing systems, 33:
+  5824–5836, 2020.
+Zhang, H., Cisse, M., Dauphin, Y. N., and Lopez-Paz, D.
+  mixup: Beyond empirical risk minimization. In Interna-
+  tional Conference on Learning Representations, 2018.
+
+Álvaro Vega-Hidalgo, Kahl, S., Symes, L. B., Ruiz-
+   Gutiérrez, V., Molina-Mora, I., Cediel, F., Sandoval,
+   L., and Klinck, H. A collection of fully-annotated
+   soundscape recordings from neotropical coffee farms in
+   colombia and costa rica. Zenodo, January 2023. doi:
+   10.5281/zenodo.7525349. URL https://doi.org/
+   10.5281/zenodo.7525349.
+
+
+
+
+                                                               14
+                        M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+A. Appendix                                                          model. Average precision is computed for each class in a
+                                                                     one-vs-rest fashion, and then averaged over all classes.
+A.1. Additional dataset details
+                                                                                                       C
+We enumerate all datasets used in our experiments in Ta-                                           1 X
+                                                                                        cmAP =           APc                   (3)
+ble A1. The species in the different training datasets par-                                        C c=1
+tially overlap. In total, we have more than 18,000 hours
+of audio from 1.55M recordings with 1.62M annotations                A.3. Additional baseline details
+across 14,597 species and 198 general sound event classes.
+                                                                     Preprocessing and augmentation. For each training da-
+Following van Merriënboer et al. (2025), the Xeno-Canto
+                                                                     tum, we sample a group of 5 second windows at random
+data was obtained from the public API and the iNatural-
+                                                                     from distinct training recordings, also sampled at random.
+ist data was obtained by collecting the ‘research-grade’ au-
+                                                                     Since annotations do not include time bounds, we assign all
+dio examples reported to the Global Biodiversity Informa-
+                                                                     labels of a recording to each of its windows. The audio win-
+tion Facility (GBIF). Since Xeno-Canto, iNaturalist and
+                                                                     dows are mixed (Zhang et al., 2018; van Merriënboer et al.,
+the Tierstimmenarchiv use different taxonomies (species
+                                                                     2025) with each other and converted into a spectrogram via
+names) the classes from Xeno-Canto and Tierstimmenar-
+                                                                     STFT, visualizing the frequency (F ) composition over time
+chiv were mapped into the iNaturalist classes. All bat
+                                                                     (T ). The number of windows mixed in each datum and the
+recordings are removed from the datasets.
+                                                                     weights used while mixing audio are themselves sampled
+We visualize the geographical distributions of individual            from beta-binomial and symmetric Dirichlet distributions,
+training datasets in Figure A1, and their class frequency            respectively. An aggregate of the labels of each original
+distributions in Figure A2. These demonstrate both the               window is used as the label for this mixed window.
+geographical and ecological skew in the training datasets.
+                                                                     Modeling. The 2D spectrogram (T × F ) is treated as
+The long-tailed distributions make species identification
+                                                                     an single-channel image and embedded using EfficientNet-
+particularly challenging for underrepresented regions and
+                                                                     B3 (Tan & Le, 2019), a lightweight vision model with
+rare species. We include addition statistics of metadata
+                                                                     ∼12M parameters. Activations of the penultimate layer,
+availability in Figure A3.
+                                                                     before pooling, are extracted as the spatial embeddings
+                                                                     (T ′ × F ′ × dim). We use a prototype learning classi-
+A.2. Additional metric details
+                                                                     fier (Chen et al., 2019; Heinrich et al., 2025) with these
+Let the labels for an evaluation task of N audio windows             spatial embeddings and a linear classifier with aggregate
+across C species be y ∈ RN ×C and the predictions made               embeddings (dim) to predict the species.
+be ŷ ∈ RN ×C .                                                      Learning. Multihot class target vectors are scaled to sum
+ROC-AUC. This metric computes the probability of rank-               to one and used as soft labels in a softmax cross-entropy
+ing a random positive above a random negative. It cap-               loss to train the prototype learning and linear classifiers.
+tures a model’s ability to distinguish between classes in a          For the prototype learning head, we include an orthogonal-
+threshold-independent manner. ROC-AUC is computed for                ity loss (Donnelly et al., 2022; Heinrich et al., 2025) that
+each class in a one-vs-rest fashion, and then averaged over          maximizes prototype diversity. The embedding model re-
+all classes.                                                         ceives gradients backpropagated from the linear classifier,
+                                                                     but not the prototype learning classifier. This design pro-
+                     C
+                  1 X                                               motes linear separability of learned features while retaining
+ROC − AUC =             P ŷi,c > ŷj,c | yi,c = 1, yj,c = 0         benefits of the stronger prototypical classifier. The model is
+                  C c=1
+                                                                     trained with an Adam (Kingma & Ba, 2015) optimizer for
+                                                         (1)
+                                                                     500K training steps with a batch size of 256. Please refer
+                                                                     to Section A.6 for other hyperparameters.
+Accuracy. We report accuracy for BEANS classification
+tasks, which are single-label window-level prediction tasks          A.4. Additional method details
+on focal recordings. This is a simple top-1 accuracy, and
+may be brittle for class-imbalanced data in general.                 Location. Species are inherently tied to their geographic
+                                                                     ranges and knowing the location of a recording can be in-
+                        N C                                          formative of the type of species one could expect in it.
+                     1 XX 
+            ACC =              1 ŷi,c = yi,c            (2)         Predicting location may incentivize our models to also at-
+                     N i=1 c=1
+                                                                     tend to ambient and background sounds for potential ge-
+                                                                     ographic cues, which may be helpful in soundscapes. As
+cmAP. We report cmAP for BirdSet and for BEANS de-                   in Weyand et al. (2016), we group neighboring locations
+tection tasks. This metric measures the ranking ability of a         into S2 cells (Google, 2025) and treat location prediction
+
+                                                                15
+                            M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+                    Table A1. Dataset statistics. Statistics for the different training, validation, and evaluation datasets.
+
+  Dataset                                                                                                        Classes        Size (hours)
+  Training
+  Xeno-Canto (Xeno Canto)                                                                                         12308              13555
+  iNaturalist (iNaturalist)                                                                                        8382               3077
+  Tierstimmenarchiv (Frommolt, 1996)                                                                               2375               1462
+  FSD50K (Fonseca et al., 2022)                                                                                     200                 80
+  Validation
+  Powdermill (Denton et al., 2022)
+  Caples (Denton et al., 2022)
+  BEANS training splits (Hagiwara et al., 2023)
+  Weldy Call Type (Weldy et al., 2024)
+  DCLDE (Palmer et al., 2025)
+  NOAA (NOAA Pacific Islands Fisheries Science Center, 2021)
+  ReefSet (Williams et al., 2025)
+  Evaluation datasets from Ghani et al. (2023)
+  Evaluation
+  BirdSet               PER (Hopping et al., 2022)                                                                   132                 21
+                        NES (Álvaro Vega-Hidalgo et al., 2023)                                                       89                 34
+                        UHH (Navine et al., 2022)                                                                     25                 50
+                        HSN (Clapp et al., 2023)                                                                      21                 16
+                        NBP (Morfi et al., 2019)                                                                      51                0.8
+                        SSW (Kahl et al., 2022a)                                                                      81                285
+                        SNE (Kahl et al., 2022b)                                                                      56                 33
+  BEANS-classification  Watkins (Sayigh et al., 2016)                                                                 31                1.1
+                        Bats (Prat et al., 2017)                                                                      10                  1
+                        Dogs (Yin & McCowan, 2004)                                                                    10                0.5
+                        HumbugDB (Kiskin et al., 2021)                                                                14                6.7
+  BEANS-detection       DCASE (Morfi et al., 2021)                                                                    20                3.9
+                        ENABirds (Chronister et al., 2021)                                                            34                1.3
+                        Hiceas (NOAA Pacific Islands Fisheries Science Center, 2022)                                   1                2.2
+                        RFCX (LeBien et al., 2020)                                                                    24               15.7
+                        Gibbons (Dufuorq et al., 2021)                                                                 3               10.6
+  WABAD (Pérez-Granados et al., 2025)                                                                              1192                 84
+
+
+as a classification task. The S2 cells can be constructed at                     dict the cell a particular recording would belong to.
+different resolutions and the number of classes changes ac-                      The S2 cells can be constructed at different resolutions
+cordingly. We also explore other regression and distillation                     (levels): lower resolution cells would likely make the
+based approaches in Section 4.4. We explore the following                        learning task easier while higher resolution cells can
+different loss formulations and prediction heads for loca-                       allow learning finer geospatial patterns. Our training
+tion:                                                                            dataset has significant geographic skew and the result-
+                                                                                 ing S2 class distribution is long-tailed. To remedy this,
+ 1. Regression. Perhaps the most intuitive approach is                           we also explore hierarchical S2 cells where higher res-
+    to regress the location coordinates directly. We use                         olution cells are used for regions with higher density
+    either a simple L2 loss between the spherical coordi-                        of recordings (or species) and vice versa. We visual-
+    nates, their projections on a 3D Cartesian sphere, or                        ize the S2 cells for different levels and hierarchical S2
+    the Haversine distance as the loss.                                          cells in Figure A4 and Figure A5, respectively.
+
+ 2. Classification. Similar to Weyand et al. (2016), we
+    group neighboring locations into S2 cells2 and pre-                      3. Distillation.        Following prior work in geo-
+                                                                                localization (Vivanco Cepeda et al., 2023; Chasmai
+   2
+       https://code.google.com/archive/p/s2-geometry-library/                   et al., 2026), we also explore the use of dense loca-
+
+                                                                       16
+                                                      M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+
+
+
+                                      (a) XenoCanto                                                          (b) iNaturalist                                                (c) Tierstimmenarchiv
+Figure A1. Geographical distribution of data in each training dataset. This demonstrates a high-level view into the geographical
+skew within and across the datasets.
+
+                                      XenoCanto                                               iNaturalist                                             Tierstimmenarchiv                                    FSD50K
+                       104                                                         104                                                    103                                                    104
+
+
+
+
+Number of Recordings                                        Number of Recordings                                   Number of Recordings                                   Number of Recordings
+                       103                                                         103
+                                                                                                                                          102
+                       102                                                         102                                                                                                           103
+                                                                                                                                          101
+                       101                                                         101
+                                                                                                                                                                                                 102
+                       100                                                         100                                                    100
+                                      12308 Classes                                           8382 Classes                                               2375 Classes                                     200 Classes
+                                 (a) XenoCanto                                           (b) iNaturalist                                        (c) Tierstimmenarchiv                                  (d) FSD50K
+Figure A2. Species (or other classes) frequency across the training datasets. Some species (or in the case of FSD50K, other audio
+classes) are very prevalent in the dataset, while others are much less represented. These plots reflect the nontrivial class distribution skew
+across each dataset.
+
+
+                             tion embeddings as distillation targets. Approaches                                                                2. Unit circle. Both season and day-part have cyclic
+                             like GeoCLIP (Vivanco Cepeda et al., 2023) and Sat-                                                                   temporal relationships between the different cate-
+                             CLIP (Klemmer et al., 2025) learn location embed-                                                                     gories. To better capture these, we represent the cat-
+                             dings with the help of paired ground-level or satellite                                                               egory as a point on the unit circle and task the model
+                             images. We distill that information into the model by                                                                 to predict the angle or cartesian coordinates. The full
+                             learning to predict the corresponding location embed-                                                                 circle is divided into equal sectors for each category,
+                             dings from the model’s embeddings (trained on bioa-                                                                   so that the last category is followed by the first, cap-
+                             coustic data as inputs only). We use the Cosine simi-                                                                 turing the cyclicity of season and day-part. The loss is
+                             larity between predicted and true location embeddings                                                                 now the angle between the predicted and true points.
+                             as the training loss.
+                                                                                                                                          Background species. Our training data consists of primar-
+Season. Species’ vocal activity often varies according to                                                                                 ily focal recordings, each accompanied with annotations
+the season. In conjunction with location, season can add                                                                                  for the foreground species. A fraction of the recordings
+useful context for migratory species. We use the date and                                                                                 also include annotations for the background species, and
+location (specifically the hemisphere) of a recording to de-                                                                              attending to these could facilitate better transfer to sound-
+termine the season as one of Spring, Summer, Fall or Win-                                                                                 scapes. Absence of background annotations does not im-
+ter and frame this as a classification task.                                                                                              ply absence of background species. Incorporating them di-
+Part of day. The local time of day could potentially pro-                                                                                 rectly into the main prediction task would incorrectly as-
+vide a prior over the expected species. For example, au-                                                                                  sume otherwise, so we treat background species prediction
+dio recorded around dawn is likely to capture a chorus of                                                                                 as metadata and handle missing cases accordingly. We use
+birds (Gil & Llusia, 2020), while another recorded after                                                                                  a loss similar to foreground species prediction.
+dusk may feature more insects. To account for global time                                                                                 Audio characteristics. Some recordings have additional
+zone differences, we use broad boundaries to determine the                                                                                fields where recordists can include audio quality as categor-
+part of day as one of dawn, dusk, day, and night. This task                                                                               ical grades (A-E or A-C). While this is somewhat subjec-
+is also treated as a classification problem.                                                                                              tive, it often captures some measure of the signal-to-noise
+We explore the following different loss formulations for                                                                                  ratio of the recording. The original sampling rate could also
+learning with season or day part:                                                                                                         be a useful signal that could allow the model to better ad-
+                                                                                                                                          dress any spectrogram artifacts introduced by resampling.
+           1. Classification. Each of the season or day-part cat-                                                                         We use the original sampling rate to assign a binary class
+              egories are treated as independent classes and the                                                                          of whether the recording was up or down-sampled during
+              model is trained with cross-entropy.                                                                                        preprocessing (all resampled to 32kHz).
+
+                                                                                                                   17
+                                                    M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+                                                                                            Availability of metadata
+                         100                                                                                                              XenoCanto
+
+
+
+
+Fraction of Recordings
+                         80                                                                                                               iNaturalist
+                                                                                                                                          Tierstimmenarchiv
+                         60                                                                                                               FSD50K
+                         40
+                         20
+                          0
+                                   tion       son            Part           und
+                                                                                  Qua
+                                                                                     lity           . Ra
+                                                                                                        te             Typ
+                                                                                                                           e
+                                                                                                                                      Sta
+                                                                                                                                         ge         Sex         pho
+                                                                                                                                                                   ne
+                                                                                                                                                                        Not
+                                                                                                                                                                           es
+                               Loc
+                                  a        Sea         Day              kgro                       p            Call           Life                           ro
+                                                                    Bac                        Sam                                                        Mic
+                                          Figure A3. Metadata availability per dataset. Metadata coverage varies across training datasets.
+
+
+        Miscellaneous. Some recordings have the stage of life (ju-                                         or logarithmic). Finally, we list the optimal value of each
+        venile, adult etc) and gender of the species being recorded.                                       hyperparameter found by Vizier (Golovin et al., 2017).
+        FSD50K recordings have textual description and tags while
+        a number of recordings on the bioacoustic platforms have                                           A.7. Additional results: BEANS, BirdSet, & WABAD
+        notes left by the recordist. There are also more free-form
+        metadata that hint at different characteristics of the audio                                       We include the mean and standard deviations for the 5 runs
+        such as the microphone type and recording method (field                                            of M ETA P ERCH and BioBaseline for BEANS (Tables A4
+        recording, in enclosure etc.). We combine these metadata                                           and A5), BirdSet (Table A6), and WABAD (Tables A7
+        sources together with the actual foreground label to con-                                          and A8). For BEANS, we also include other datasets that
+        struct textual prompts and use their text embeddings from                                          we excluded from the main tables. These datasets were
+        the Gemini API as the supervisory targets. We use the neg-                                         ESC-50, Speech Cmds, and CBI. We also see an improve-
+        ative cosine similarity for training.                                                              ment over baseline on the average of the full set of datasets,
+                                                                                                           but the ones included in the main paper are more appropri-
+        Derived metadata. We also explore a few artificially con-                                          ate to our explorations.
+        structed metadata. Based on the training species distribu-
+        tion, we categorize each species based on its abundance or                                         A.8. WABAD additional embedding visualizations
+        rarity and use this as a classification target. We also ex-
+        plore the source of a recording (Xeno-Canto vs iNaturalist,                                        We visualize the embeddings of WABAD, colored by lo-
+        for example) as another metadata.                                                                  cation in Figure A6 and by species in Figure A8. In Fig-
+                                                                                                           ure A9, we visualize the embeddings colored semantically
+        A.5. Spectrogram construction                                                                      (similar colors indicate similar features) on the world map.
+                                                                                                           Each coordinate is colored by the mean embeddings of all
+        Each audio recording is resampled to 32kHz. We take in                                             recording windows from the location closest to that coordi-
+        audio windows of length 5s (160,000 samples) and con-                                              nate.
+        struct a log mel-spectrogram using STFT with a hop and
+        window length of 10 and 20ms respectively, outputting a                                            A.9. Additional ablation discussions
+        total of 500 frames with 128 mel-scaled frequency bins
+        ranging from 60 Hz to 16 kHz. We use an uncentered Hann                                            Multi-loss training. We explore the effects of the multi-
+        window with FFT size of 1024 samples. We calculate the                                             loss training strategy in Table 5a. Simply treating the
+        energy (magnitude) spectrogram (so not a power spectro-                                            weights of each metadata loss as a hyperparameter to be op-
+        gram) and the output is scaled by the reciprocal of the sum                                        timized works better than more involved strategies such as
+        of the window values. After the calculation of the mel-                                            dynamic equalization or gradient surgery (Yu et al., 2020).
+        spectrogram we apply a logarithm with a floor of 10−5 and                                          The likely reason is that since most of our losses are soft-
+        then multiply the output by 0.1.                                                                   max cross entropies, they have similar gradient landscapes
+                                                                                                           and are in similar orders of magnitudes, making the loss
+        A.6. Hyperparameters                                                                               weighing problem easier. This is further supported by the
+                                                                                                           relatively small difference in the best and median validation
+        We enumerate the hyperparameters for M ETA P ERCH in                                               performances we observe during our vizier hyperparameter
+        Section A.6. For each, we mention the search space, de-                                            search. Interestingly, hyperparameters with the median val-
+        fined by the minimum and maximum values in case of con-                                            idation score actually performs better on WABAD than the
+        tinuous parameters and the set of possible values in the case                                      best validation score, highlighting a potential gap between
+        of categorical parameters. For the former, we also include                                         our validation tasks and the evaluation setup.
+        the type of steps taken within the search space (one of linear
+
+                                                                                                   18
+                          M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+
+
+
+                             (a) Level 3                                                         (b) Level 5
+
+
+
+
+                              (c) Level 6                                                        (d) Level7
+   Figure A4. S2 cells. S2 cell coverage over landmass at different levels. The lower the level, the lower the granularity of each cell.
+
+
+
+
+               (a) Hierarchy constructed by recordings                              (b) Hierarchy constructed by species
+Figure A5. Hierarchical S2 cells. S2 cell coverage over landmass at levels corresponding to the number of different species present,
+such that each cell level is thresholded to create a uniform concentration of coverage for each cell across the spatial mapping.
+
+
+Mixup variants. In M ETA P ERCH, we mix any metadata                     Table A2. Earth embedding models. Ablation on the use of Al-
+                                                                         phaEarth (Brown et al., 2025), a strong Earth embedding model,
+present for a recording. We could be more strict, and mark
+                                                                         as an alternative formulation of the location prediction task.
+a mixed metadata present if and only if (iff) it is present
+for all original recordings. This leads to a drop in vali-                    Model                                        WABAD
+dation performance (Table 5b), suggesting that noisy-but-
+more metadata supervision may be better then clean-but-                       BioBaseline                                    0.928
+less. Using the sampled audio-mixup weights to get a                          BioBaseline + classification (level 7)         0.946
+weighted mean of the metadata instead of a simple mean                        BioBaseline + AlphaEarth                       0.942
+leads to a small drop. We observe marginal differences in
+WABAD performance, suggesting it is less sensitive to this
+design choice. We see significant drops in performance if
+we remove mixup altogether.                                              artifact of these formulations capturing the same underly-
+                                                                         ing information, and further underscores the potential ben-
+Location loss formulations. Each metadata prediction                     efits of location prediction.
+task can be formulated in a number of ways. We explore
+some formulations of location prediction in Figure 7d.                   Following a similar procedure as our GeoCLIP and Sat-
+Finding a suitable loss formulation involves a tradeoff be-              CLIP experiments, we use AlphaEarth (Brown et al., 2025)
+tween learnability and specificity. For example, coarser S2              embeddings corresponding to the location and time (year)
+cells may be easier to predict, but would likely miss fine-              of our recordings as distillation targets and train our de-
+grained geographical context. However, we observe strong                 coder with cosine loss. Results on WABAD are reported
+WABAD performance across different formulations: re-                     in Table A2. While the inclusion of AlphaEarth improves
+gression, classification, and distillation. This is likely an            performance over the baseline, it falls short of classification
+                                                                         with level 7, the formulation used in M ETA P ERCH.
+
+                                                                    19
+                        M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+                                  Table A3. Hyperparameters. Search spaces and selected values.
+
+        Hyperparameter                         Optimal                                   Search Space                Steps
+        Optimization
+        Learning Rate                          0.00029784742888791223                     (1e-5, 1e-2)               Logarithmic
+        Dropout                                0.38900657468779043                         (0.1, 1.0)                Linear
+        mixup
+        Metadata mix if any present            True                                      {True, False}               Categorical
+        Dirichlet Concentration                5.7296725458626                             (1, 100)                  Logarithmic
+        Maximum signals to mix                 5                                          {2, 3, 4, 5}               Categorical
+        beta binomial 0                        15.085589497260358                          (1, 100)                  Logarithmic
+        beta binomial 1                        12.839225337610824                          (1, 100)                  Logarithmic
+        Background Species
+        Loss Weight                            1.0419281708242019                          (0, 1.5)                  Linear
+        Prediction head activation             relu                               {”relu”, ”swish”, ”gelu”}          Categorical
+        Prediction head hidden dimension       512                                  {64, 128, 265, 512}              Categorical
+        Prediction head hidden layers          1                                         {0, 1, 2, 3}                Categorical
+        Adversarial Training                   False                                    {True, False}                Categorical
+        Location
+        Loss Weight                            1.0062746756429837                          (0, 1.5)                  Linear
+        Prediction head activation             swish                              {”relu”, ”swish”, ”gelu”}          Categorical
+        Prediction head hidden dimension       265                                  {64, 128, 265, 512}              Categorical
+        Prediction head hidden layers          1                                         {0, 1, 2, 3}                Categorical
+        Adversarial Training                   False                                    {True, False}                Categorical
+        Season
+        Loss Weight                            0.9552523645401945                          (0, 1.5)                  Linear
+        Prediction head activation             relu                               {”relu”, ”swish”, ”gelu”}          Categorical
+        Prediction head hidden dimension       512                                  {64, 128, 265, 512}              Categorical
+        Prediction head hidden layers          2                                         {0, 1, 2, 3}                Categorical
+        Adversarial Training                   False                                    {True, False}                Categorical
+
+
+A.10. Multitask learning formalism                                    The overall multi-task objective combines the species
+                                                                      identification loss used in Perch 2.0 (van Merriënboer
+Let D = {(xi , yi , {mki }K         N
+                              k=1 )}i=1 denote the training           et al., 2025) along with metadata-specific loss formulations
+dataset (post mixup), where xi is an input audio spectro-
+                                                                      {Lm     K
+                                                                          k }k=1 as:
+gram (window), yi ∈ Y is the primary target label corre-
+sponding to the annotated focal species, mki is the target                                             K
+                                                                                                             λk 1[mki ̸= ϕ]Lm
+                                                                                                       X
+for metadata source k out of total K metadata sources. If                                                                        k    k
+                                                                       Ltotal = LPerch (ŷi , yi ) +                        k (m̂i , mi ),
+a particular metadata k is absent for the datapoint i, we set                                          k=1
+its target to a placeholder value mki = ϕ.                                                                                              (6)
+We encode the audio spectrogram with a shared encoder                 where {λk }K k=1 control the relative importance of the dif-
+fθ (·). The species prediction head gϕ then predicts the fo-          ferent metadata, and are treated as hyperparameters to be
+cal species as                                                        optimized by Vizier. Metadata specific preprocessing such
+                                                                      as conversion to S2Cell (Google, 2025) as well as other
+                     ŷi = gψ (fθ (xi )),                  (4)
+                                                                      design choices such as the decision between standard or
+where ψ are the species decoder parameters. Similarly,                adversarial training is abstracted away in the loss functions
+each metadata k ∈ {1, . . . , K} is associated with a decoder         {Lm   K
+                                                                         k }k=1 .
+
+
+                    m̂ki = hkψk (fθ (xi )),                (5)
+
+with task-specific parameters ψk .
+
+                                                                 20
+                         M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+
+Table A4. BEANS benchmark results. Species identification performance on BEANS (mean and standard deviation across 5 runs).
+Shorthands: Humbug → HumbugDB
+
+Method           ESC50          Watkins          Bats           CBI            Dogs        Humbug      Speech Cmds      Mean
+                                                           Classification (Accuracy)
+BioBaseline 0.856 ± 0.02 0.884 ± 0.017 0.804 ± 0.023 0.777 ± 0.005 0.944 ± 0.025 0.786 ± 0.005 0.773 ± 0.028 0.832 ± 0.012
+M ETA P ERCH 0.879 ± 0.011 0.905 ± 0.003 0.816 ± 0.003 0.771 ± 0.004 0.961 ± 0.009 0.798 ± 0.006 0.778 ± 0.007 0.844 ± 0.002
+
+
+
+Table A5. BEANS benchmark results. Species identification performance on BEANS (mean and standard deviation across 5 runs).
+Shorthands: ENA → ENABirds, Gibbon → Hainan Gibbons.
+
+      Method             DCASE              ENA              Hiceas             RFCX           Gibbons           Mean
+                                                                Detection (cMAP)
+      BioBaseline 0.477 ± 0.010 0.778 ± 0.012 0.563 ± 0.020 0.196 ± 0.012 0.519 ± 0.030 0.506 ± 0.011
+      M ETA P ERCH 0.496 ± 0.005 0.787 ± 0.003 0.568 ± 0.023 0.209 ± 0.009 0.500 ± 0.020 0.512 ± 0.008
+
+
+
+ Table A6. BirdSet benchmark results. Species identification performance on BirdSet (mean and standard deviation across 5 runs).
+
+     Method               PER             NES           UHH              HSN            NBP            SSW           SNE
+                                                                      ROC-AUC
+     BioBaseline 0.756±.009 0.942±.004 0.874±.013 0.893±.017 0.935±.002 0.971±.002 0.868±.008
+     M ETA P ERCH 0.801±.007 0.948±.003 0.900±.008 0.909±.017 0.937±.005 0.971±.001 0.874±.005
+                                                                       cmAP
+     BioBaseline 0.217±.008 0.412±.003 0.344±.003 0.538±.012 0.692±.007 0.472±.014 0.349±.002
+     M ETA P ERCH 0.261±.007 0.396±.003 0.356±.006 0.531±.017 0.698±.009 0.473±.004 0.353±.003
+                                                                 Top 1 Accuracy
+     BioBaseline 0.500±.013 0.558±.014 0.651±.013 0.625±.022 0.717±.009 0.784±.005 0.792±.012
+     M ETA P ERCH 0.559±.016 0.545±.005 0.550±.016 0.58±.014 0.679±.025 0.795±.004 0.778±.005
+
+
+
+      Table A7. WABAD results. Species identification performance on WABAD (mean and standard deviation across 5 runs).
+
+                           Method           1-shot ROC-AUC            supervised      Proto ROC-AUC
+                           BioBaseline          0.912 ± 0.003     0.741 ± 0.027        0.928 ± 0.002
+                           M ETA P ERCH         0.917 ± 0.003     0.811 ± 0.015        0.946 ± 0.001
+
+
+
+      Table A8. WABAD results. Species identification performance on WABAD (mean and standard deviation across 5 runs).
+
+       Method          Boreal Forests/Taiga Deserts / Xeric Shrublands                   Wetlands            Mediterranean
+       BioBaseline         0.892 ± 0.004                0.936 ± 0.004                  0.887 ± 0.006         0.917 ± 0.006
+       M ETA P ERCH        0.910 ± 0.004                0.912 ± 0.007                  0.899 ± 0.003         0.929 ± 0.002
+       Method                Temperate                  (sub) Tropical           Montane And Savannas         Unspecified
+       BioBaseline         0.921 ± 0.007                0.916 ± 0.001                  0.879 ± 0.011         0.793 ± 0.007
+       M ETA P ERCH        0.926 ± 0.003                0.939 ± 0.001                  0.906 ± 0.007         0.810 ± 0.004
+
+
+
+                                                                21
+                        M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+
+
+
+                         (a) BioBaseline                                             (b) M ETA P ERCH
+Figure A6. WABAD UMAP plots—location. Embeddings of windows are colored by recording site (there are 72 recording sites in
+total).
+
+
+
+
+Figure A7. WABAD UMAP plots—select species. Embeddings of windows are colored by the species, for a few specific species Left:
+BioBaseline. Right: M ETA P ERCH.
+
+
+
+
+                                                             22
+                         M ETA P ERCH : Learning from Metadata for Bioacoustics Foundation Models
+
+
+
+
+                          (a) BioBaseline                                                 (b) M ETA P ERCH
+Figure A8. WABAD UMAP plots—all species. Embeddings of windows are colored by the species in alphabetical order of their
+scientific names (so sibling species may have similar colors). The windows are filtered to those that only have a single species.
+
+
+
+
+                          (a) BioBaseline                                                 (b) M ETA P ERCH
+Figure A9. WABAD UMAP plots. Color mappings between BioBaseline and M ETA P ERCH are independent of one another (but are
+normalized using the same normalization constants). There is semantic meaning with respect to the colors in each plot: similar colors
+reflect embedding similarity.
+
+
+
+
+                                                                 23
+
